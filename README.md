@@ -12,7 +12,8 @@ environment first.
 
 ## Using this repository
 
-<!-- Folder layout / index of tools goes here -->
+Tools are organized by topic folder. Each folder has its own README covering
+what the tool does, prerequisites, and how to run it.
 
 ## Contributing (Nerdio GLE ES team)
 

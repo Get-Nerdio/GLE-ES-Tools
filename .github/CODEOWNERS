@@ -1,0 +1,5 @@
+# Every change requires approval from a GLE ES reviewer
+*            @Get-Nerdio/gle-es-reviewers
+
+# Protect review config itself
+/.github/    @Get-Nerdio/gle-es-reviewers

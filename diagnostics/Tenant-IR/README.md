@@ -79,7 +79,7 @@ az account show --query "{tenant:tenantId, user:user.name}" -o table
 Paste this into Cloud Shell. It saves the script to your home directory:
 
 ```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/NickT45/Tenant-IR/main/TenantIR_Script.ps1 -OutFile TenantIR_Script.ps1
+Invoke-WebRequest https://raw.githubusercontent.com/Get-Nerdio/GLE-ES-Tools/main/diagnostics/Tenant-IR/TenantIR_Script.ps1 -OutFile TenantIR_Script.ps1
 ```
 
 Optional but recommended: read what you are about to run. The script can delete resources when you pass the remediation switches, so inspect it before the first run.

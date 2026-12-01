@@ -1,0 +1,20 @@
+# Logs and diagnostic bundles - never commit
+*.log
+*.etl
+*.evtx
+*.har
+*.dmp
+*.zip
+*.7z
+
+# Secrets and certificates
+*.pfx
+*.pem
+*.key
+.env
+*.publishsettings
+
+# Local / editor
+.vscode/
+.DS_Store
+Thumbs.db

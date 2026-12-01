@@ -291,7 +291,9 @@ function Test-Flagged {
 function Save-Csv {
   param([string]$Name, $Rows)
   $p = Join-Path $Out "$Name.csv"
-  if (@($Rows).Count -gt 0) { $Rows | Export-Csv $p -NoTypeInformation } else { 'no rows' | Out-File ($p -replace '\.csv$', '.empty.txt') }
+  # An empty pipeline result arrives here as $null, and @($null).Count is 1, so drop nulls before counting.
+  $Rows = @($Rows | Where-Object { $null -ne $_ })
+  if ($Rows.Count -gt 0) { $Rows | Export-Csv $p -NoTypeInformation } else { 'no rows' | Out-File ($p -replace '\.csv$', '.empty.txt') }
 }
 # ---- Microsoft Graph access. Every Graph read and POST goes through the three helpers below, so -UseMgGraph covers all of it.
 # ---- Azure Resource Manager and Resource Graph calls are not Graph and stay on the Azure CLI.
@@ -308,7 +310,7 @@ function Join-GraphQuery {
 }
 function Get-GraphPaged {
   param([string]$Url, [string[]]$Params = @(), [int]$MaxPages = 100)
-  $items = New-Object System.Collections.Generic.List[object]
+  $items = [System.Collections.Generic.List[object]]::new()
   $next = $null; $page = 0
   do {
     if ($UseMgGraph) {
@@ -358,7 +360,7 @@ function Invoke-GraphPost {
 }
 function Invoke-ArgQuery {
   param([string]$Query)
-  $rows = New-Object System.Collections.Generic.List[object]
+  $rows = [System.Collections.Generic.List[object]]::new()
   $skip = 0
   do {
     $raw = az graph query -q $Query --first 1000 --skip $skip --query "data" -o json 2>$null
@@ -382,7 +384,7 @@ function Resolve-Ids {
     $res = Invoke-GraphPost "$Graph/directoryObjects/getByIds" @{ ids = $chunk }
     if ($null -eq $res) { $State.ResolveFail = 1 + [int]$State.ResolveFail; continue }   # recorded in coverage.csv at the end
     foreach ($o in @($res.value)) {
-      $State.Names[$o.id.ToLower()] = "$($o.'@odata.type'.Split('.')[-1]): $($o.displayName)$($o.userPrincipalName)"
+      $State.Names[$o.id.ToLower()] = "$($o.'@odata.type'.Split('.')[-1]): " + "$($o.displayName) $($o.userPrincipalName)".Trim()
       $State.Live[$o.id.ToLower()] = $o
     }
   }
@@ -421,7 +423,7 @@ function Add-Coverage {
 # filters and caps), so their outputs are unchanged. --max-events applies before any filtering, so a raw count at the cap means the oldest events are missing.
 function Get-ActivityLog {
   if ($null -ne $State.ActLog) { return $State.ActLog }
-  $list = New-Object System.Collections.Generic.List[object]
+  $list = [System.Collections.Generic.List[object]]::new()
   $enabled = @($State.Subs | Where-Object { $_.state -eq 'Enabled' })
   $fail = @(); $cap = @(); $okN = 0
   foreach ($sub in $enabled) {
@@ -673,7 +675,7 @@ Invoke-Section '2. Entra applications, service principals, consent, recycle bin'
       $d = @(Get-GraphPaged -Url "$Graph/directory/deletedItems/microsoft.graph.$t" -Params @('$top=200') -MaxPages 10)
       Add-Coverage "Recycle bin ($t)" $(if ($State.LastTruncated) { 'Partial' } else { 'OK' }) -Records $d.Count -Note $(if ($State.LastTruncated) { 'Page cap reached (10 pages of 200).' } else { '' })
       foreach ($o in $d) {
-        $State.Names[$o.id.ToLower()] = "$t (IN RECYCLE BIN): $($o.displayName)$($o.userPrincipalName)"
+        $State.Names[$o.id.ToLower()] = "$t (IN RECYCLE BIN): " + "$($o.displayName) $($o.userPrincipalName)".Trim()
         if ($o.appId -and -not $State.Names.ContainsKey($o.appId.ToLower())) { $State.Names[$o.appId.ToLower()] = "app (IN RECYCLE BIN): $($o.displayName)" }
         if (Test-Since $o.deletedDateTime) { $del += [pscustomobject]@{ DeletedLocal = (ConvertTo-Local $o.deletedDateTime); Type = $t; Name = "$($o.displayName)$($o.userPrincipalName)"; Id = $o.id; AppId = $o.appId; CreatedLocal = (ConvertTo-Local $o.createdDateTime) } }
       }
@@ -780,7 +782,14 @@ Invoke-Section '2. Entra applications, service principals, consent, recycle bin'
   }
 
   # Unified, de-duplicated privileged account list: one row per principal with every role and how it is held.
-  $privAcct = $pimRows | Where-Object { $_.Role -match $PrivilegedEntraRegex } | Group-Object ObjectId | ForEach-Object {
+  # If the role management API could not be read (no RoleManagement.Read.Directory), fall back to the /directoryRoles members
+  # so active admins are still listed. Eligible-only admins stay unknown in that case (see coverage.csv).
+  $privSrc = @($pimRows)
+  if (-not $pimOk['Active']) {
+    $privSrc += @($drRows | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Kind = 'Active'; Role = $_.Role; Member = $_.Member; Type = $_.Type; ObjectId = $_.ObjectId; Flags = "$($_.Flag)" } })
+    Write-Host "  Privileged account list below comes from /directoryRoles members (active only), because the role management API was not readable." -ForegroundColor DarkYellow
+  }
+  $privAcct = $privSrc | Where-Object { $_.Role -match $PrivilegedEntraRegex } | Group-Object ObjectId | ForEach-Object {
     $g = @($_.Group)
     [pscustomobject]@{
       Member = $g[0].Member; Type = $g[0].Type; ObjectId = $g[0].ObjectId
@@ -1010,7 +1019,7 @@ Invoke-Section '3c. Privileged accounts and MFA' {
   Write-Host "Privileged principals: $($privAll.Count) ($($userAll.Count) users, $($spAll.Count) service principals, $($groupRows.Count) role-holding groups)"
   Add-Coverage 'Privileged accounts and MFA (section 3c)' $(if ($userAll.Count -gt $userCap) { 'Partial' } else { 'OK' }) -Records $privAll.Count -Note $(if ($userAll.Count -gt $userCap) { "Only the first $userCap of $($userAll.Count) privileged users were checked for account details and MFA methods." } else { '' })
 
-  $F = New-Object System.Collections.Generic.List[object]
+  $F = [System.Collections.Generic.List[object]]::new()
   # IsEvent marks findings about something that happened in the window (not standing posture): those are downgraded to Info
   # when the account is a responder, like the sign-in rules.
   function Add-AdminFinding {
@@ -1171,8 +1180,23 @@ Invoke-Section '4. Azure RBAC (tenant root and all subscriptions)' {
     $State.Find['Root-scope assignments to REVIEW']      = @($State.Root | Where-Object { $_.Flag -like 'REVIEW*' }).Count
   }
 
-  $ra = Invoke-ArgQuery "authorizationresources | where type =~ 'microsoft.authorization/roleassignments' | extend rdGuid = tolower(tostring(split(tostring(properties.roleDefinitionId),'/')[-1])) | join kind=leftouter (authorizationresources | where type =~ 'microsoft.authorization/roledefinitions' | project rdGuid = tolower(name), roleName = tostring(properties.roleName)) on rdGuid | project roleName, principalId = tostring(properties.principalId), principalType = tostring(properties.principalType), scope = tostring(properties.scope), createdOn = tostring(properties.createdOn), createdBy = tostring(properties.createdBy), id"
-  Add-Coverage 'Azure role assignments (Resource Graph, all subscriptions)' 'OK' -Records @($ra).Count
+  $ra = @(Invoke-ArgQuery "authorizationresources | where type =~ 'microsoft.authorization/roleassignments' | extend rdGuid = tolower(tostring(split(tostring(properties.roleDefinitionId),'/')[-1])) | join kind=leftouter (authorizationresources | where type =~ 'microsoft.authorization/roledefinitions' | project rdGuid = tolower(name), roleName = tostring(properties.roleName)) on rdGuid | project roleName, rdGuid, principalId = tostring(properties.principalId), principalType = tostring(properties.principalType), scope = tostring(properties.scope), createdOn = tostring(properties.createdOn), createdBy = tostring(properties.createdBy), id")
+  # The Resource Graph join only resolves role definitions stored in a subscription (custom roles). Built-in roles come back
+  # without a name, so fill those in from the role definition list. Without the name, SP-PRIVILEGED can never be flagged.
+  $raNoName = 0
+  if (@($ra | Where-Object { -not $_.roleName }).Count -gt 0) {
+    $rdMap = @{}
+    foreach ($s in $State.Subs) {
+      $defs = az role definition list --subscription $s.id --query "[].{name:name,roleName:roleName}" -o json 2>$null | ConvertFrom-Json
+      foreach ($d in @($defs)) { if ($d -and $d.name) { $rdMap["$($d.name)".ToLower()] = "$($d.roleName)" } }
+    }
+    foreach ($a in $ra) {
+      if ($a.roleName) { continue }
+      $rk = "$($a.rdGuid)".ToLower()
+      if ($rk -and $rdMap.ContainsKey($rk)) { $a.roleName = $rdMap[$rk] } else { $raNoName++ }
+    }
+  }
+  Add-Coverage 'Azure role assignments (Resource Graph, all subscriptions)' $(if ($raNoName -gt 0) { 'Partial' } else { 'OK' }) -Records @($ra).Count -Note $(if ($raNoName -gt 0) { "$raNoName assignment(s) have no resolvable role name, so the privileged-role check (SP-PRIVILEGED) could not judge them." } else { '' })
   Resolve-Ids (@($ra | ForEach-Object { $_.principalId }) + @($ra | ForEach-Object { $_.createdBy }))
   $raRows = foreach ($a in $ra) {
     $label = Resolve-Label $a.principalId
@@ -1231,7 +1255,7 @@ Invoke-Section '5. Azure resources created in the window and candidate resource 
   Add-Coverage 'Azure activity log: resource group creators (section 5)' $(if ($rgLogFail.Count -gt 0) { 'Partial' } else { 'OK' }) -Records $rgWrites.Count -Note $(if ($rgLogFail.Count -gt 0) { "Not readable for subscription(s): $($rgLogFail -join ', '). 'Group created by suspect' cannot be judged there. Records = resource groups with a create event." } else { 'Records = resource groups with a create event.' }) -From $SinceIso
   $stateOf = @{}; foreach ($s in $State.Subs) { $stateOf[$s.id] = $s.state }
   $subName = @{}; foreach ($s in $State.Subs) { $subName[$s.id] = $s.name }
-  $cand = New-Object System.Collections.Generic.List[object]
+  $cand = [System.Collections.Generic.List[object]]::new()
   $partial = New-Object System.Collections.Generic.List[string]
   foreach ($g in $rgs) {
     $k = "$($g.subscriptionId)/$($g.name)".ToLower()
@@ -1471,7 +1495,7 @@ function Test-SensitivePorts {
   return $false
 }
 Invoke-Section '7b. Azure resource exposure' {
-  $exp = New-Object System.Collections.Generic.List[object]
+  $exp = [System.Collections.Generic.List[object]]::new()
   function Add-Exposure {
     param([string]$Sev, [string]$Check, [string]$Mitre, [string]$Name, $Rg, $SubId, [string]$Detail, [string]$ResId = '')
     $exp.Add([pscustomobject]@{ Severity = $Sev; Check = $Check; Name = $Name; ResourceGroup = "$Rg"; SubscriptionId = "$SubId"; Detail = $Detail; Id = $ResId })
@@ -1761,7 +1785,7 @@ Invoke-Section '9. Indicators of compromise (read-only detections)' {
     @{ Sev = 'Low';    Cat = 'Resource group written';               Mitre = 'T1578';     Rx = 'Microsoft\.Resources/subscriptions/resourceGroups/write' }
   )
   $azAll = @(Get-ActivityLog)
-  $azMatched = New-Object System.Collections.Generic.List[object]
+  $azMatched = [System.Collections.Generic.List[object]]::new()
   foreach ($e in $azAll) {
     foreach ($rule in $azRules) {
       if ("$($e.Op)" -notmatch $rule.Rx) { continue }
@@ -2250,7 +2274,7 @@ Invoke-Section '9b. Pivot from leads (read-only; a reviewable plan, nothing is a
     param($Table, [string]$Key, $Item)
     if (-not $Key) { return }
     $kk = $Key.ToLower()
-    if (-not $Table.ContainsKey($kk)) { $Table[$kk] = New-Object System.Collections.Generic.List[object] }
+    if (-not $Table.ContainsKey($kk)) { $Table[$kk] = [System.Collections.Generic.List[object]]::new() }
     $Table[$kk].Add($Item)
   }
   function Get-PivotIdx {
@@ -2270,7 +2294,7 @@ Invoke-Section '9b. Pivot from leads (read-only; a reviewable plan, nothing is a
   foreach ($f0 in @($State.Ioc)) { if ($f0.Who) { Add-PivotIndex $iocByWho "$($f0.Who)" $f0 } }
 
   # ---- evidence rows, suspected accounts, IP records ----
-  $pv = @{ N = 0; Rows = (New-Object System.Collections.Generic.List[object]); RespSkipped = 0 }
+  $pv = @{ N = 0; Rows = ([System.Collections.Generic.List[object]]::new()); RespSkipped = 0 }
   $suspects = @{}; $ipInfo = @{}; $ipDone = @{}; $newIps = @{}; $leadApps = @{}
   function Add-PivotRow {
     param([int]$Round, [string]$LeadType, [string]$Lead, [string]$Source, $Time, [string]$Account, [string]$Ip, [string]$Detail)
@@ -2398,7 +2422,7 @@ Invoke-Section '9b. Pivot from leads (read-only; a reviewable plan, nothing is a
   $acctRows = @($acctRows | Sort-Object @{ Expression = { $_.Score }; Descending = $true }, Account)
 
   # ---- action plan (text only) ----
-  $actions = New-Object System.Collections.Generic.List[object]
+  $actions = [System.Collections.Generic.List[object]]::new()
   function Add-PivotAction {
     param([string]$Target, [string]$TargetType, [string]$Action, [string]$Risk, [string]$Command, [string]$Refs)
     $aid = 'A-{0:000}' -f ($actions.Count + 1)

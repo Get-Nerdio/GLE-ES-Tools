@@ -1459,7 +1459,16 @@ Invoke-Section '8. Tenant policies (app management, Conditional Access)' {
     if ($weak) { Write-Host "WEAK: no enforced password-credential restrictions. Attackers loosen this to add long-lived secrets. Compare with the audit log (Update policy) and restore." -ForegroundColor Yellow }
     $State.Find['App management policy weak/unrestricted'] = $weak
   } catch { Write-Host "App management policy: $($_.Exception.Message)" -ForegroundColor DarkYellow }
-  $ca = @(Get-GraphPaged -Url "$Graph/identity/conditionalAccess/policies" -MaxPages 5)
+  # A failed Conditional Access read must not mark the whole section failed: the app management policy above was still checked.
+  # No conditional_access_policies files are written in that case, so an unreadable tenant cannot look like one with no policies.
+  try { $ca = @(Get-GraphPaged -Url "$Graph/identity/conditionalAccess/policies" -MaxPages 5) }
+  catch {
+    $msg = "Conditional Access policies could not be read: $($_.Exception.Message). Needs Policy.Read.All (the Azure CLI token often lacks it, try -UseMgGraph)."
+    Write-Host "  $msg" -ForegroundColor Red
+    $State.Errors.Add("8. Conditional Access :: $msg")
+    Add-Coverage 'Conditional Access policies' 'Missing' -Note 'Could not be read. Needs Policy.Read.All. Policies modified or disabled in the window are not checked.'
+    return
+  }
   Add-Coverage 'Conditional Access policies' $(if ($State.LastTruncated) { 'Partial' } else { 'OK' }) -Records $ca.Count -Note $(if ($State.LastTruncated) { 'Page cap reached (5 pages).' } else { '' })
   $caRows = foreach ($p in $ca) { [pscustomobject]@{ Flag = $(if (Test-Since $p.modifiedDateTime) { 'MODIFIED IN WINDOW' } elseif ($p.state -ne 'enabled') { 'NOT ENABLED' } else { '' }); Name = $p.displayName; State = $p.state; ModifiedLocal = (ConvertTo-Local $p.modifiedDateTime); CreatedLocal = (ConvertTo-Local $p.createdDateTime); Id = $p.id } }
   $ca | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $Out 'conditional_access_policies.json')

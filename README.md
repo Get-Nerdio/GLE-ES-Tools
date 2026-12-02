@@ -29,24 +29,10 @@ and what it was tested on.
 
 Folders appear as tools are published, so not every area exists yet.
 
-## Contributing (Nerdio GLE ES team)
+## Contributing
 
-- All changes go through a pull request; direct pushes to `main` are blocked.
-- Every PR requires approval from `@Get-Nerdio/gle-es-reviewers`.
-- **Never commit customer or partner data** - no logs, tenant IDs, names,
-  hostnames, or unredacted screenshots. Complete the PR checklist.
-
-### Where things go
-
-- Each tool gets its own folder inside an area: `<area>/<Tool-Name>/`,
-  for example `fslogix/Get-FSLogixHealth/Get-FSLogixHealth.ps1`.
-- Area folders use lowercase-kebab-case (`golden-images`). Tool folders match
-  the script name; PowerShell uses approved Verb-Noun names (`Get-FSLogixHealth`).
-- Every tool folder needs a `README.md`. Copy
-  [.github/TOOL_README_TEMPLATE.md](.github/TOOL_README_TEMPLATE.md) and fill it in.
-- Nothing goes in the repository root except repository-level docs.
-- Need an area that isn't listed? Propose it in your PR description and add it
-  to the table above in the same PR.
+Nerdio GLE ES team members: see [CONTRIBUTING.md](CONTRIBUTING.md) for PR rules
+and where new tools go.
 
 ## Reporting a security issue
 
